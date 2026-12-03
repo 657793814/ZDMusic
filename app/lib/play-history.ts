@@ -16,7 +16,7 @@ interface PlayHistory {
 
 function getConfigDir(): string {
   const configFile = process.env.ZD_CONFIG_FILE || "";
-  if (configFile) return dirname(configFile);
+  if (configFile) return dirname(/* turbopackIgnore: true */ configFile);
   return homedir() + "/.zdmusic";
 }
 
@@ -28,8 +28,8 @@ export function readHistory(): PlayHistory {
   const path = getHistoryPath();
   if (!path) return { records: [] };
   try {
-    if (existsSync(path)) {
-      return JSON.parse(readFileSync(path, "utf-8"));
+    if (existsSync(/* turbopackIgnore: true */ path)) {
+      return JSON.parse(readFileSync(/* turbopackIgnore: true */ path, "utf-8"));
     }
   } catch {}
   return { records: [] };
@@ -39,8 +39,8 @@ export function writeHistory(history: PlayHistory): boolean {
   const path = getHistoryPath();
   if (!path) return false;
   try {
-    mkdirSync(getConfigDir(), { recursive: true });
-    writeFileSync(path, JSON.stringify(history, null, 2), "utf-8");
+    mkdirSync(/* turbopackIgnore: true */ getConfigDir(), { recursive: true });
+    writeFileSync(/* turbopackIgnore: true */ path, JSON.stringify(history, null, 2), "utf-8");
     return true;
   } catch { return false; }
 }

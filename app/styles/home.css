@@ -556,6 +556,55 @@
   border-color: color-mix(in srgb, var(--zd-accent-home) 26%, var(--zd-glass-line));
 }
 
+/* 封面 3D 倾斜：指针位置由 usePointerFx 写入 --tilt-x / --tilt-y（-1~1），
+   配合父级 perspective 做轻微视差；只动 transform。 */
+.zd-home-tile-art {
+  transform: perspective(620px)
+    rotateX(calc(var(--tilt-x, 0) * 9deg))
+    rotateY(calc(var(--tilt-y, 0) * 9deg))
+    scale(var(--art-scale, 1));
+  transform-style: preserve-3d;
+  transition:
+    transform 420ms var(--zd-ease-smooth),
+    border-color var(--zd-dur-2) var(--zd-ease),
+    box-shadow var(--zd-dur-2) var(--zd-ease);
+}
+
+.zd-home-tile:hover .zd-home-tile-art {
+  --art-scale: 1.04;
+}
+
+.zd-home-tile-cover {
+  /* 封面比容器略大，倾斜时不露边 */
+  transform: scale(1.06) translateZ(14px);
+  transition: transform 520ms var(--zd-ease-smooth);
+}
+
+.zd-home-tile:hover .zd-home-tile-cover {
+  transform: scale(1.14) translateZ(24px);
+}
+
+/* 正在播放卡：流光边框持续旋转，光带更亮 */
+.zd-home-tile-art[data-current="true"].zd-fx-beam {
+  --fx-beam-size: 120deg;
+  --fx-beam-speed: 5s;
+  --fx-beam-c1: color-mix(in srgb, var(--zd-accent-home) 92%, transparent);
+  --fx-beam-c2: color-mix(in srgb, var(--zd-accent-shelf) 70%, transparent);
+}
+
+/* 封面铺满 inset:0，流光环提到封面之上才可见（仍是 1px 描边，不遮挡内容） */
+.zd-home-tile-art.zd-fx-beam::before {
+  z-index: 2;
+  border-radius: inherit;
+}
+
+/* 聚光灯光晕落在封面之上、跳动条之下 */
+.zd-home-tile-art .zd-fx-spotlight {
+  --fx-spot-size: 78%;
+  --fx-spot-color: color-mix(in srgb, var(--zd-ink) 20%, transparent);
+  z-index: 1;
+}
+
 .zd-home-tile-art[data-current="true"] {
   border-color: color-mix(in srgb, var(--zd-accent-home) 58%, transparent);
   box-shadow:
@@ -682,9 +731,12 @@
   }
 
   .zd-home-tile,
-  .zd-home-tile-bars i {
+  .zd-home-tile-bars i,
+  .zd-home-tile-art,
+  .zd-home-tile-cover {
     animation: none;
     transition: none;
+    transform: none;
   }
 
   .zd-home-playlist,

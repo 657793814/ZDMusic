@@ -18,16 +18,20 @@ chflags hidden src-tauri/target 2>/dev/null || true
 echo "✓ 已标记构建目录不参与索引"
 
 # 2. 把还留在 macos/ 里的旧 .app 移进隐藏 staging
+#    注意存成 .app.build（不带 .app 后缀）：LaunchServices 只登记 .app 包，
+#    带 .app 后缀放哪都会被登记，「启动台」就多一个假图标。
 src="src-tauri/target/release/bundle/macos/卓动悦听.app"
 stage="src-tauri/target/release/bundle/.staging"
 if [ -d "$src" ]; then
   mkdir -p "$stage"
   : > "$stage/.metadata_never_index"
-  rm -rf "$stage/卓动悦听.app"
-  mv "$src" "$stage/卓动悦听.app"
+  rm -rf "$stage/卓动悦听.app.build"
+  mv "$src" "$stage/卓动悦听.app.build"
   chflags hidden "$stage" 2>/dev/null || true
   echo "✓ 已移走 macos/ 里的旧构建产物"
 fi
+# 旧脚本留下的 .app 副本
+rm -rf "$stage/卓动悦听.app"
 
 # 3. 注销所有非 /Applications 的残留注册。
 #    注意：路径可能已不存在（卸载的卷、清空过的废纸篓），所以不预先判断存在性。
@@ -45,6 +49,13 @@ targets=(
 for p in "${targets[@]}"; do
   "$LS" -u -f "$p" >/dev/null 2>&1 || true
 done
+# 3b. 按路径前缀兜底：凡是注册到本仓库里的 .app 一律注销（不依赖文件名清单）
+"$LS" -dump 2>/dev/null \
+  | sed -n 's/^[[:space:]]*path:[[:space:]]*\(.*\.app\) (0x[0-9a-f]*)$/\1/p' \
+  | grep -F "$ABS/" \
+  | while IFS= read -r p; do
+      "$LS" -u -f "$p" >/dev/null 2>&1 || true
+    done || true
 echo "✓ 已取消残留应用注册"
 
 # 4. 确保真正安装的应用在册（防止路径写法误伤 /Applications 那条）
@@ -62,10 +73,14 @@ if [ -n "$mounted" ]; then
   done <<< "$mounted"
 fi
 
-# 6. 重建索引 + 重启 Dock
-mdutil -E / >/dev/null 2>&1 || true
+# 6. 重启 Dock 刷新 Launchpad；不要做全磁盘 Spotlight 重建，避免再次扫描构建产物。
 killall Dock 2>/dev/null || true
-echo "✓ 已重启 Dock"
+# Dock 重启时会重新扫描废纸篓等位置，再注销一次，避免残留注册复活。
+sleep 1
+for p in "${targets[@]}"; do
+  "$LS" -u -f "$p" >/dev/null 2>&1 || true
+done
+echo "✓ 已重启 Dock 并清理重启后的残留注册"
 
 echo
 echo "完成。Launchpad 里应该只剩 /Applications 下真正安装的卓动悦听。"

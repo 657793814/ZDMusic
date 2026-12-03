@@ -12,7 +12,7 @@ function expandTilde(p: string): string {
 
 const MUSIC_DIR = process.env.MUSIC_DIR
   ? expandTilde(process.env.MUSIC_DIR)
-  : path.join(homedir(), "Documents/bili");
+  : path.join(/* turbopackIgnore: true */ homedir(), "Documents/bili");
 
 function isYear(s: string): boolean {
   return /^\d{4}$/.test(s) && s >= "1990" && s <= "2030";
@@ -69,7 +69,8 @@ export async function scanFiles(): Promise<RawTrack[]> {
   const walk = async (relDir: string, depth: number): Promise<void> => {
     let entries;
     try {
-      entries = await readdir(relDir ? path.join(MUSIC_DIR, relDir) : MUSIC_DIR, {
+      const dir = relDir ? path.join(/* turbopackIgnore: true */ MUSIC_DIR, relDir) : MUSIC_DIR;
+      entries = await readdir(/* turbopackIgnore: true */ dir, {
         withFileTypes: true,
       });
     } catch {
@@ -86,12 +87,12 @@ export async function scanFiles(): Promise<RawTrack[]> {
       }
       if (!f.name.toLowerCase().endsWith(".mp3")) continue;
 
-      const filePath = path.join(MUSIC_DIR, rel);
+      const filePath = path.join(/* turbopackIgnore: true */ MUSIC_DIR, rel);
       let size = 0;
       let mtimeMs = 0;
       let birthtimeMs = 0;
       try {
-        const s = await stat(filePath);
+        const s = await stat(/* turbopackIgnore: true */ filePath);
         size = s.size;
         mtimeMs = s.mtimeMs;
         birthtimeMs = s.birthtimeMs;
@@ -155,8 +156,8 @@ export async function scanTracks(options?: { includeHidden?: boolean }): Promise
 }
 
 export function resolveMusicPath(relativePath: string): string | null {
-  const full = path.resolve(MUSIC_DIR, relativePath);
-  const root = path.resolve(MUSIC_DIR);
+  const full = path.resolve(/* turbopackIgnore: true */ MUSIC_DIR, relativePath);
+  const root = path.resolve(/* turbopackIgnore: true */ MUSIC_DIR);
   if (full !== root && !full.startsWith(`${root}${path.sep}`)) return null;
   return full;
 }

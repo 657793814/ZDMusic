@@ -1,9 +1,8 @@
 import type { NextConfig } from "next";
-import path from "path";
 
 const nextConfig: NextConfig = {
   turbopack: {
-    root: path.resolve("."),
+    root: __dirname,
   },
   output: "standalone",
   devIndicators: false,

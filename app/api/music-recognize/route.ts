@@ -47,10 +47,12 @@ function acrCloudSign(
 // ─── 通用：保存录音到临时文件 ─────────────────────
 
 function saveAudio(audioBuffer: Buffer): { tmpDir: string; inputPath: string; pcmPath: string } {
-  const tmpDir = mkdtempSync(join(tmpdir(), "zdmusic-mr-"));
-  const inputPath = join(tmpDir, "input.webm");
-  const pcmPath = join(tmpDir, "sample.wav");
-  writeFileSync(inputPath, audioBuffer);
+  const tmpDir = mkdtempSync(
+    /* turbopackIgnore: true */ join(/* turbopackIgnore: true */ tmpdir(), "zdmusic-mr-"),
+  );
+  const inputPath = join(/* turbopackIgnore: true */ tmpDir, "input.webm");
+  const pcmPath = join(/* turbopackIgnore: true */ tmpDir, "sample.wav");
+  writeFileSync(/* turbopackIgnore: true */ inputPath, audioBuffer);
   try {
     execSync(
       `ffmpeg -y -i "${inputPath}" -ar 44100 -ac 1 -f wav "${pcmPath}"`,
@@ -65,7 +67,7 @@ function saveAudio(audioBuffer: Buffer): { tmpDir: string; inputPath: string; pc
 
 function cleanup(tmpDir: string, ...paths: string[]) {
   for (const p of paths) {
-    try { unlinkSync(p); } catch {}
+    try { unlinkSync(/* turbopackIgnore: true */ p); } catch {}
   }
   try { execSync(`rmdir "${tmpDir}"`, { stdio: "ignore" }); } catch {}
 }
@@ -190,7 +192,7 @@ async function handleCloud(audioBuffer: Buffer) {
     inputPath = tmp.inputPath;
     pcmPath = tmp.pcmPath;
 
-    const pcmBuffer = readFileSync(pcmPath);
+    const pcmBuffer = readFileSync(/* turbopackIgnore: true */ pcmPath);
 
     // 构建 ACRCloud 请求
     const timestamp = Math.floor(Date.now() / 1000);

@@ -8,7 +8,7 @@ const MAX_QUEUE = 500;
 const REPEAT_MODES: RepeatMode[] = ["off", "track", "queue"];
 
 function getStatePath(): string {
-  return join(getConfigDir(), FILE_NAME);
+  return join(/* turbopackIgnore: true */ getConfigDir(), FILE_NAME);
 }
 
 function sanitizeQueue(value: unknown): QueueItem[] {
@@ -33,10 +33,10 @@ function sanitizeQueue(value: unknown): QueueItem[] {
 /** 读取上次会话快照；文件不存在或损坏时返回 null。 */
 export function readPlayerState(): PlayerSnapshot | null {
   const path = getStatePath();
-  if (!existsSync(path)) return null;
+  if (!existsSync(/* turbopackIgnore: true */ path)) return null;
 
   try {
-    const parsed = JSON.parse(readFileSync(path, "utf-8")) as Partial<PlayerSnapshot>;
+    const parsed = JSON.parse(readFileSync(/* turbopackIgnore: true */ path, "utf-8")) as Partial<PlayerSnapshot>;
     const queue = sanitizeQueue(parsed.queue);
     return {
       version: 1,
@@ -65,7 +65,7 @@ export function readPlayerState(): PlayerSnapshot | null {
 export function writePlayerState(input: Partial<PlayerSnapshot>): boolean {
   try {
     const dir = getConfigDir();
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(/* turbopackIgnore: true */ dir, { recursive: true });
 
     const snapshot: PlayerSnapshot = {
       version: 1,
@@ -83,8 +83,8 @@ export function writePlayerState(input: Partial<PlayerSnapshot>): boolean {
 
     const path = getStatePath();
     const tmpPath = `${path}.tmp`;
-    writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), "utf-8");
-    renameSync(tmpPath, path);
+    writeFileSync(/* turbopackIgnore: true */ tmpPath, JSON.stringify(snapshot, null, 2), "utf-8");
+    renameSync(/* turbopackIgnore: true */ tmpPath, /* turbopackIgnore: true */ path);
     return true;
   } catch (error) {
     console.error("[player-state] Failed to write:", error);

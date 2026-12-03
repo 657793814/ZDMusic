@@ -17,6 +17,7 @@ export type OverlayId =
   | "assistant"
   | "library"
   | "lyrics"
+  | "score"
   | "recognizer";
 export type QueueTab = "queue" | "playlists";
 

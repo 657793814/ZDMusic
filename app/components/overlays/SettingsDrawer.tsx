@@ -29,6 +29,8 @@ const INTEGRATION_KEYS = [
   { key: "BILIBILI_COOKIE_BUVID3", label: "B 站 buvid3", type: "text" },
   { key: "ACRCLOUD_ACCESS_KEY", label: "ACRCloud Access Key", type: "password" },
   { key: "ACRCLOUD_ACCESS_SECRET", label: "ACRCloud Secret", type: "password" },
+  { key: "NETEASE_COOKIE", label: "网易云 Cookie（可选）", type: "password" },
+  { key: "KUGOU_COOKIE", label: "酷狗 Cookie（可选）", type: "password" },
 ] as const;
 
 const RATES = [0.75, 1, 1.25, 1.5];

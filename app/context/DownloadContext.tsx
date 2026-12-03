@@ -1,5 +1,7 @@
 "use client";
 
+import type { RemoteSong } from "@/app/lib/sources/types";
+import { downloadRemoteSong } from "@/app/lib/sources/client";
 import {
   createContext,
   useCallback,
@@ -30,6 +32,8 @@ const IDLE: DownloadStatus = {
 type DownloadContextValue = {
   status: DownloadStatus;
   download: (trackIds: string[], label?: string) => Promise<void>;
+  /** 下载外部源曲目到本地曲库（网易云 / 酷狗） */
+  downloadRemote: (songs: RemoteSong[]) => Promise<void>;
 };
 
 const DownloadContext = createContext<DownloadContextValue | null>(null);
@@ -120,8 +124,74 @@ export function DownloadProvider({ children }: { children: ReactNode }) {
     timerRef.current = setTimeout(() => setStatus(IDLE), 5000);
   }, []);
 
+  const downloadRemote = useCallback(async (songs: RemoteSong[]) => {
+    if (!songs.length || busyRef.current) return;
+
+    busyRef.current = true;
+    if (timerRef.current) clearTimeout(timerRef.current);
+
+    const total = songs.length;
+    setStatus({
+      visible: true,
+      done: 0,
+      total,
+      tone: "info",
+      message: `正在下载 0/${total}`,
+    });
+
+    let ok = 0;
+    const errors: string[] = [];
+
+    for (let index = 0; index < songs.length; index += 1) {
+      const song = songs[index]!;
+      try {
+        await downloadRemoteSong(song);
+        ok += 1;
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
+      setStatus({
+        visible: true,
+        done: index + 1,
+        total,
+        tone: "info",
+        message: `正在下载 ${index + 1}/${total}`,
+      });
+    }
+
+    busyRef.current = false;
+
+    if (ok > 0 && errors.length === 0) {
+      setStatus({
+        visible: true,
+        done: total,
+        total,
+        tone: "success",
+        message: `已下载 ${ok} 首并加入曲库`,
+      });
+    } else if (ok > 0) {
+      setStatus({
+        visible: true,
+        done: total,
+        total,
+        tone: "info",
+        message: `已下载 ${ok} 首，${errors.length} 首失败：${errors[0]}`,
+      });
+    } else {
+      setStatus({
+        visible: true,
+        done: 0,
+        total,
+        tone: "error",
+        message: `下载失败：${errors[0] || "未知错误"}`,
+      });
+    }
+
+    timerRef.current = setTimeout(() => setStatus(IDLE), 5000);
+  }, []);
+
   return (
-    <DownloadContext.Provider value={{ status, download }}>
+    <DownloadContext.Provider value={{ status, download, downloadRemote }}>
       {children}
     </DownloadContext.Provider>
   );

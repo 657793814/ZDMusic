@@ -1,0 +1,275 @@
+/* ═══════════════════════════════════════════════════════════════════
+ * ZDMusic 通用交互特效层（interaction effects primitives）
+ *
+ * 移植自 MotionKit（UIDesignSystem）的纯 CSS 特效思路，按本项目约定重写：
+ *  - 参数一律走 CSS 变量（--zd-* / --fx-*），组件只设置变量
+ *  - 动画只动 transform / opacity / filter，不碰布局属性
+ *  - 不新增 backdrop-filter（玻璃材质仍集中在 glass.css 的 5 个材质类）
+ *  - 每个动画都在文件末尾提供 prefers-reduced-motion 降级
+ *  - 不引入任何动画库
+ * ═══════════════════════════════════════════════════════════════════ */
+
+:root {
+  /* 补充曲线：与 --zd-ease(丝滑收尾) 配套 */
+  --zd-ease-back: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --zd-ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ * 1. 聚光灯 spotlight —— 跟随指针的径向光晕 + 边缘描边高光
+ *    用法：容器加 .zd-fx-spot，内部放一个 <span class="zd-fx-spotlight" />；
+ *          pointer hook 在容器上写 --mx / --my（像素或百分比均可）。
+ * ─────────────────────────────────────────────────────────────────── */
+.zd-fx-spot {
+  position: relative;
+  isolation: isolate;
+}
+
+.zd-fx-spotlight {
+  --fx-spot-size: 220px;
+  --fx-spot-color: color-mix(in srgb, var(--zd-accent-home) 20%, transparent);
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  background: radial-gradient(
+    var(--fx-spot-size) circle at var(--mx, 50%) var(--my, 50%),
+    var(--fx-spot-color),
+    transparent 72%
+  );
+  transition: opacity var(--zd-dur-3) var(--zd-ease);
+}
+
+.zd-fx-spot:hover .zd-fx-spotlight,
+.zd-fx-spot[data-spot="true"] .zd-fx-spotlight {
+  opacity: 1;
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ * 2. 边缘流光 beam —— @property 注册角度让 conic-gradient 真正旋转
+ *    用法：元素加 .zd-fx-beam，内部内容需自带不透明背景盖住中心；
+ *          --fx-beam-* 可调颜色/宽度/速度。WKWebView 不支持 @property 时
+ *          退化为静态渐变边框（见末尾 @supports 之外的保底规则）。
+ * ─────────────────────────────────────────────────────────────────── */
+@property --fx-beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.zd-fx-beam {
+  --fx-beam-c1: color-mix(in srgb, var(--zd-accent-home) 90%, transparent);
+  --fx-beam-c2: color-mix(in srgb, var(--zd-accent-shelf) 80%, transparent);
+  --fx-beam-size: 96deg;
+  --fx-beam-speed: 4s;
+  --fx-beam-thickness: 1px;
+  position: relative;
+  isolation: isolate;
+}
+
+.zd-fx-beam::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  padding: var(--fx-beam-thickness);
+  background: conic-gradient(
+    from var(--fx-beam-angle),
+    transparent 0deg,
+    var(--fx-beam-c1) calc(var(--fx-beam-size) * 0.55),
+    var(--fx-beam-c2) var(--fx-beam-size),
+    transparent calc(var(--fx-beam-size) + 26deg),
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: zd-fx-beam-rotate var(--fx-beam-speed) linear infinite;
+}
+
+@keyframes zd-fx-beam-rotate {
+  to {
+    --fx-beam-angle: 360deg;
+  }
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ * 3. 扫光 sheen —— 一条倾斜高光带周期性扫过（用于加载/焦点态）
+ * ─────────────────────────────────────────────────────────────────── */
+.zd-fx-sheen {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.zd-fx-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 34%,
+    var(--fx-sheen-color, color-mix(in srgb, var(--zd-ink) 16%, transparent)) 50%,
+    transparent 66%
+  );
+  background-size: 260% 100%;
+  background-position: -180% 0;
+  animation: zd-fx-sheen-sweep var(--fx-sheen-duration, 1.9s) ease-in-out infinite;
+}
+
+@keyframes zd-fx-sheen-sweep {
+  0% {
+    background-position: -180% 0;
+  }
+  60%,
+  100% {
+    background-position: 220% 0;
+  }
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ * 4. 涟漪 ripple —— 点击时从触点扩散一圈（配合 pointer hook 写 --mx/--my）
+ *    用法：容器 .zd-fx-ripple-host，内部 <span class="zd-fx-ripple" key=tick />，
+ *          tick 变化时重挂载触发一次动画。
+ * ─────────────────────────────────────────────────────────────────── */
+.zd-fx-ripple-host {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.zd-fx-ripple {
+  --fx-ripple-color: color-mix(in srgb, var(--zd-ink) 34%, transparent);
+  position: absolute;
+  left: var(--mx, 50%);
+  top: var(--my, 50%);
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: var(--fx-ripple-color);
+  transform: scale(0.2);
+  opacity: 0.9;
+  animation: zd-fx-ripple-out 620ms var(--zd-ease) forwards;
+}
+
+@keyframes zd-fx-ripple-out {
+  to {
+    transform: scale(16);
+    opacity: 0;
+  }
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ * 5. 错峰入场 stagger —— 子元素按序依次淡入上浮
+ *    用法：容器加 .zd-fx-stagger，设置 --fx-stagger-step；
+ *          子元素各自设置 animation-delay: calc(i * step)（组件内联注入）。
+ * ─────────────────────────────────────────────────────────────────── */
+@keyframes zd-fx-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.zd-fx-stagger > * {
+  animation: zd-fx-rise-in var(--zd-dur-3) var(--zd-ease) both;
+  animation-delay: calc(var(--fx-i, 0) * var(--fx-stagger-step, 45ms));
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ * 6. 呼吸辉光 breathe —— 焦点/播放态的缓慢明暗起伏
+ * ─────────────────────────────────────────────────────────────────── */
+@keyframes zd-fx-breathe {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+.zd-fx-breathe {
+  animation: zd-fx-breathe 3.2s var(--zd-ease) infinite;
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ * 7. 弹入 morph —— 图标/控件状态切换时的短促弹性反馈
+ * ─────────────────────────────────────────────────────────────────── */
+@keyframes zd-fx-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6) rotate(var(--fx-pop-rotate, -12deg));
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.08) rotate(0deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.zd-fx-pop {
+  animation: zd-fx-pop var(--zd-dur-2) var(--zd-ease-back) both;
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ * 8. 焦点指示条 indicator —— 选中行左侧强调条滑入
+ * ─────────────────────────────────────────────────────────────────── */
+@keyframes zd-fx-indicator-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+/* ───────────────────────────────────────────────────────────────────
+ * 降级：尊重系统「减少动态效果」
+ * ─────────────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .zd-fx-spotlight {
+    transition: none;
+  }
+
+  .zd-fx-beam::before,
+  .zd-fx-sheen::after,
+  .zd-fx-breathe,
+  .zd-fx-pop,
+  .zd-fx-stagger > * {
+    animation: none !important;
+  }
+
+  .zd-fx-sheen::after {
+    background: none;
+  }
+
+  .zd-fx-stagger > * {
+    opacity: 1;
+    transform: none;
+  }
+
+  .zd-fx-ripple {
+    display: none;
+  }
+}

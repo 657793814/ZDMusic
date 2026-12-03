@@ -8,12 +8,14 @@ import { join } from "path";
 const DB_FILE = "fingerprints.json";
 
 function getDbDir(): string {
-  const configFile = process.env.ZD_CONFIG_FILE || join(homedir(), ".zdmusic", "config.json");
-  return join(configFile, "..");
+  const configFile =
+    process.env.ZD_CONFIG_FILE ||
+    join(/* turbopackIgnore: true */ homedir(), ".zdmusic", "config.json");
+  return join(/* turbopackIgnore: true */ configFile, "..");
 }
 
 function getDbPath(): string {
-  return join(getDbDir(), DB_FILE);
+  return join(/* turbopackIgnore: true */ getDbDir(), DB_FILE);
 }
 
 // ─── 数据类型 ──────────────────────────────────────
@@ -39,8 +41,8 @@ interface FingerprintDb {
 export function readFingerprintDb(): FingerprintDb {
   const dbPath = getDbPath();
   try {
-    if (existsSync(dbPath)) {
-      const raw = readFileSync(dbPath, "utf-8");
+    if (existsSync(/* turbopackIgnore: true */ dbPath)) {
+      const raw = readFileSync(/* turbopackIgnore: true */ dbPath, "utf-8");
       const db = JSON.parse(raw) as FingerprintDb;
       return db;
     }
@@ -52,7 +54,7 @@ export function readFingerprintDb(): FingerprintDb {
 
 export function writeFingerprintDb(db: FingerprintDb): void {
   const dbPath = getDbPath();
-  writeFileSync(dbPath, JSON.stringify(db, null, 2), "utf-8");
+  writeFileSync(/* turbopackIgnore: true */ dbPath, JSON.stringify(db, null, 2), "utf-8");
 }
 
 // ─── fpcalc 检测 ──────────────────────────────────

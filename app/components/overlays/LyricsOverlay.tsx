@@ -2,7 +2,13 @@
 
 import { useOverlay } from "@/app/context/OverlayContext";
 import { usePlayback, useQueue } from "@/app/context/player";
-import { invalidateLyrics, useLyrics, type LyricLine } from "@/app/hooks/useLyrics";
+import {
+  fetchLyricsCandidates,
+  invalidateLyrics,
+  useLyrics,
+  type LyricLine,
+  type LyricsCandidate,
+} from "@/app/hooks/useLyrics";
 import {
   DEFAULT_PREFS,
   loadUiPrefs,
@@ -45,6 +51,13 @@ function formatOffset(value: number): string {
   return `${value > 0 ? "+" : ""}${value.toFixed(1)}s`;
 }
 
+function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "--:--";
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return `${minutes}:${rest.toString().padStart(2, "0")}`;
+}
+
 function lrcFromLines(lines: LyricLine[], plain: string | null): string {
   if (lines.length) {
     return lines
@@ -72,6 +85,7 @@ function decodeFile(buffer: ArrayBuffer): string {
 const SOURCE_LABEL: Record<string, string> = {
   local: "本地 .lrc",
   embedded: "内嵌歌词标签",
+  netease: "网易云歌词",
   lrclib: "LRCLIB 网络",
   custom: "自定义",
   none: "无来源",
@@ -80,7 +94,7 @@ const SOURCE_LABEL: Record<string, string> = {
 export function LyricsOverlay() {
   const { active, close } = useOverlay();
   const { currentTrack } = useQueue();
-  const { playing, progress, duration, seek, audioElement } = usePlayback();
+  const { playing, progress, seek, audioElement } = usePlayback();
 
   const [reloadToken, setReloadToken] = useState(0);
   const lyrics = useLyrics(currentTrack ?? null, reloadToken);
@@ -92,6 +106,10 @@ export function LyricsOverlay() {
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [candidates, setCandidates] = useState<LyricsCandidate[]>([]);
+  const [loadingCandidates, setLoadingCandidates] = useState(false);
+  const [aligning, setAligning] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
@@ -107,11 +125,15 @@ export function LyricsOverlay() {
       setEditing(false);
       setNotice(null);
       setDraft("");
+      setPickerOpen(false);
+      setCandidates([]);
       return;
     }
     setPrefs(loadUiPrefs());
     setOffset(trackId ? loadOffset(trackId) : 0);
     setCurrentIdx(-1);
+    setPickerOpen(false);
+    setCandidates([]);
   }, [active, trackId]);
 
   useEffect(() => {
@@ -125,13 +147,8 @@ export function LyricsOverlay() {
     return () => query.removeEventListener("change", onChange);
   }, []);
 
-  // 关闭时把偏移写盘
-  useEffect(() => {
-    if (!trackId) return;
-    return () => {
-      if (offset !== 0) saveOffset(trackId, offset);
-    };
-  }, [trackId, offset]);
+  // 偏移由 changeOffset 即时写盘；这里不再用 cleanup 回写，
+  // 否则「重置」后旧 offset 会在 effect 清理时被重新写回 localStorage。
 
   const lines = lyrics.synced;
   const hasTimed = lines.length > 0;
@@ -305,6 +322,98 @@ export function LyricsOverlay() {
     }
   }, [trackId]);
 
+  const openPicker = useCallback(async () => {
+    if (!currentTrack) return;
+    setEditing(false);
+    setNotice(null);
+    setPickerOpen(true);
+    setLoadingCandidates(true);
+    try {
+      const list = await fetchLyricsCandidates(currentTrack);
+      setCandidates(list);
+    } catch (err) {
+      setCandidates([]);
+      setNotice(err instanceof Error ? err.message : "候选歌词加载失败");
+    } finally {
+      setLoadingCandidates(false);
+    }
+  }, [currentTrack]);
+
+  const pickCandidate = useCallback(
+    async (candidate: LyricsCandidate) => {
+      if (!trackId) return;
+      const content = candidate.syncedLyrics || candidate.plainLyrics;
+      if (!content) {
+        setNotice("该版本没有歌词内容");
+        return;
+      }
+      setSaving(true);
+      try {
+        const res = await fetch("/api/lyrics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ trackId, content }),
+        });
+        const json = (await res.json()) as { ok?: boolean; error?: string };
+        if (!res.ok) throw new Error(json.error ?? `保存失败（${res.status}）`);
+        invalidateLyrics(trackId);
+        setReloadToken((value) => value + 1);
+        setPickerOpen(false);
+        setCandidates([]);
+        setNotice(`已切换到「${candidate.trackName} — ${candidate.artistName}」`);
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : "切换失败");
+      } finally {
+        setSaving(false);
+      }
+    },
+    [trackId],
+  );
+
+  const alignWithAI = useCallback(async () => {
+    if (!currentTrack || !trackId || aligning) return;
+    if (!window.confirm("会根据当前音频重新计算每行歌词的时间轴，并覆盖本地歌词文件。继续？")) {
+      return;
+    }
+    setAligning(true);
+    setNotice(null);
+    try {
+      const reference = lrcFromLines(lyrics.synced, lyrics.plain);
+      const res = await fetch("/api/lyrics/align", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          trackId,
+          lrc: reference,
+          mode: reference.trim() ? "align" : "transcribe",
+        }),
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        synced?: number;
+        source?: string;
+        elapsedMs?: number;
+        stats?: { coverage: number } | null;
+      };
+      if (!res.ok) throw new Error(json.error ?? `AI 对齐失败（${res.status}）`);
+      // 时间轴已重算，旧的手动偏移不再适用
+      setOffset(0);
+      saveOffset(trackId, 0);
+      invalidateLyrics(trackId);
+      setReloadToken((value) => value + 1);
+      const coverage = json.stats ? `，匹配度 ${Math.round(json.stats.coverage * 100)}%` : "";
+      setNotice(
+        json.source === "transcribed"
+          ? `AI 转录完成：${json.synced} 行（无参考歌词，错字可能较多）`
+          : `AI 对齐完成：${json.synced} 行${coverage}`,
+      );
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "AI 对齐失败");
+    } finally {
+      setAligning(false);
+    }
+  }, [currentTrack, trackId, aligning, lyrics.synced, lyrics.plain]);
+
   const position: LyricPosition = prefs.lyricPosition;
   const align: LyricAlign = prefs.lyricAlign;
 
@@ -336,7 +445,11 @@ export function LyricsOverlay() {
             </span>
           ) : null}
           {lyrics.source ? (
-            <span className="zd-lyrics-source" data-source={lyrics.source}>
+            <span
+              className="zd-lyrics-source"
+              data-source={lyrics.source}
+              data-confidence={lyrics.confidence}
+            >
               {SOURCE_LABEL[lyrics.source] ?? lyrics.source}
             </span>
           ) : null}
@@ -351,12 +464,34 @@ export function LyricsOverlay() {
             <button type="button" onClick={() => changeOffset(0.1)} aria-label="歌词延后 0.1 秒">
               +0.1
             </button>
+            {offset === 0 && lyrics.suggestedOffset ? (
+              <button
+                type="button"
+                className="zd-lyrics-offset-reset"
+                title="根据歌词末行与音频时长估算的整体偏移，点一下直接应用"
+                onClick={() => changeOffset(lyrics.suggestedOffset!)}
+              >
+                校准 {formatOffset(lyrics.suggestedOffset)}
+              </button>
+            ) : null}
             {offset !== 0 ? (
               <button type="button" className="zd-lyrics-offset-reset" onClick={() => changeOffset(-offset)}>
                 重置
               </button>
             ) : null}
           </div>
+          <button
+            type="button"
+            className="zd-lyrics-action"
+            onClick={() => void alignWithAI()}
+            disabled={!currentTrack || saving || aligning}
+            title="用 AI 从当前音频重新计算歌词时间轴；需要本地 whisper 模型"
+          >
+            {aligning ? "对齐中…" : "AI 对齐"}
+          </button>
+          <button type="button" className="zd-lyrics-action" onClick={() => void openPicker()} disabled={!currentTrack || saving}>
+            换版本
+          </button>
           <button type="button" className="zd-lyrics-action" onClick={openEditor}>
             编辑 / 粘贴
           </button>
@@ -366,7 +501,75 @@ export function LyricsOverlay() {
         </div>
       </header>
 
-      {editing ? (
+      {!editing && !pickerOpen && lyrics.warning ? (
+        <p className="zd-lyrics-warning">{lyrics.warning}</p>
+      ) : null}
+
+      {pickerOpen ? (
+        <div className="zd-lyrics-picker">
+          <div className="zd-lyrics-picker-head">
+            <span>选择歌词版本</span>
+            <button type="button" onClick={() => setPickerOpen(false)} disabled={saving}>
+              返回歌词
+            </button>
+          </div>
+          {loadingCandidates ? (
+            <p className="zd-lyrics-picker-empty">正在搜索其它版本…</p>
+          ) : candidates.length ? (
+            <ol className="zd-lyrics-candidates">
+              {candidates.map((candidate) => {
+                const diff = candidate.durationDiff;
+                const showDiff = Number.isFinite(diff) && Math.abs(diff) >= 1;
+                return (
+                  <li key={candidate.id}>
+                    <button
+                      type="button"
+                      className="zd-lyrics-candidate"
+                      onClick={() => void pickCandidate(candidate)}
+                      disabled={saving}
+                    >
+                      <span className="zd-lyrics-candidate-title">
+                        <strong>{candidate.trackName}</strong>
+                        <span>{candidate.artistName || "未知歌手"}</span>
+                      </span>
+                      <span className="zd-lyrics-candidate-meta">
+                        {candidate.albumName ? (
+                          <span className="zd-lyrics-candidate-album">{candidate.albumName}</span>
+                        ) : null}
+                        <span className="zd-lyrics-candidate-time">
+                          {formatDuration(candidate.duration)}
+                        </span>
+                        {showDiff ? (
+                          <span
+                            className="zd-lyrics-candidate-diff"
+                            data-warn={Math.abs(diff) > 8 ? "true" : "false"}
+                          >
+                            {diff > 0 ? "+" : ""}
+                            {diff}s
+                          </span>
+                        ) : null}
+                        <span
+                          className="zd-lyrics-candidate-badge"
+                          data-kind={candidate.hasSynced ? "synced" : "plain"}
+                        >
+                          {candidate.hasSynced ? "时间轴" : "纯文本"}
+                        </span>
+                        {candidate.instrumental ? (
+                          <span className="zd-lyrics-candidate-badge" data-kind="inst">
+                            伴奏
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <p className="zd-lyrics-picker-empty">没有找到其它版本，可以试试手动粘贴 LRC</p>
+          )}
+        </div>
+      ) : editing ? (
         <div className="zd-lyrics-editor">
           <textarea
             className="zd-lyrics-textarea"

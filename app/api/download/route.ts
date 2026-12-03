@@ -7,15 +7,15 @@ import { resolveMusicPath } from "@/app/lib/tracks";
 export const dynamic = "force-dynamic";
 
 const DOWNLOAD_DIR =
-  process.env.ZD_DOWNLOAD_DIR || join(homedir(), "Downloads", "ZDMusic");
+  process.env.ZD_DOWNLOAD_DIR || join(/* turbopackIgnore: true */ homedir(), "Downloads", "ZDMusic");
 
 function uniqueTarget(dir: string, filename: string): string {
   const ext = extname(filename);
   const base = basename(filename, ext);
-  let candidate = join(dir, filename);
+  let candidate = join(/* turbopackIgnore: true */ dir, filename);
   let index = 1;
-  while (existsSync(candidate)) {
-    candidate = join(dir, `${base} (${index})${ext}`);
+  while (existsSync(/* turbopackIgnore: true */ candidate)) {
+    candidate = join(/* turbopackIgnore: true */ dir, `${base} (${index})${ext}`);
     index += 1;
   }
   return candidate;
@@ -37,14 +37,14 @@ export async function POST(req: NextRequest) {
   }
 
   const source = resolveMusicPath(trackId);
-  if (!source || !existsSync(source)) {
+  if (!source || !existsSync(/* turbopackIgnore: true */ source)) {
     return Response.json({ ok: false, error: "源文件不存在" }, { status: 404 });
   }
 
   try {
-    mkdirSync(DOWNLOAD_DIR, { recursive: true });
+    mkdirSync(/* turbopackIgnore: true */ DOWNLOAD_DIR, { recursive: true });
     const target = uniqueTarget(DOWNLOAD_DIR, basename(source));
-    copyFileSync(source, target);
+    copyFileSync(/* turbopackIgnore: true */ source, /* turbopackIgnore: true */ target);
     return Response.json({ ok: true, dir: DOWNLOAD_DIR, path: target });
   } catch (error) {
     return Response.json(

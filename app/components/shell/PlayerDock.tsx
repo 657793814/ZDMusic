@@ -2,6 +2,7 @@
 
 import { useOverlay } from "@/app/context/OverlayContext";
 import { usePlayback, useQueue } from "@/app/context/player";
+import { usePointerFx } from "@/app/hooks/usePointerFx";
 import { IconButton, Popover, Slider } from "@/app/components/ui";
 import {
   AiIcon,
@@ -13,6 +14,7 @@ import {
   PlayIcon,
   PrevIcon,
   RepeatIcon,
+  ScoreIcon,
   SearchIcon,
   SettingsIcon,
   ShuffleIcon,
@@ -49,6 +51,14 @@ export function PlayerDock({
     toggleMute,
   } = usePlayback();
   const { active, open } = useOverlay();
+
+  // 播放键：磁吸位移 + 点击涟漪（只写 CSS 变量，reduced-motion 下自动降级）
+  const playFx = usePointerFx<HTMLButtonElement>({
+    spotlight: false,
+    magnetic: true,
+    strength: 0.14,
+    ripple: true,
+  });
 
   const playModeMeta = {
     sequential: {
@@ -90,13 +100,21 @@ export function PlayerDock({
             <PrevIcon />
           </IconButton>
           <IconButton
+            {...playFx.bind}
             label={playing ? "暂停" : "播放"}
             size={42}
             onClick={toggle}
             active={playing}
-            className="zd-dock-play"
+            className="zd-dock-play zd-fx-ripple-host zd-fx-magnetic"
+            data-playing={playing ? "true" : "false"}
           >
-            {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+            <span key={playing ? "pause" : "play"} className="zd-dock-play-glyph zd-fx-pop">
+              {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+            </span>
+            <span className="zd-dock-play-halo" aria-hidden />
+            {playFx.rippleKey > 0 ? (
+              <span key={playFx.rippleKey} className="zd-fx-ripple" aria-hidden />
+            ) : null}
           </IconButton>
           <IconButton label="下一首" onClick={next}>
             <NextIcon />
@@ -209,6 +227,16 @@ export function PlayerDock({
               active={active === "lyrics"}
             >
               <LyricIcon />
+            </IconButton>
+          ) : null}
+
+          {currentTrack ? (
+            <IconButton
+              label="生成乐谱"
+              onClick={() => open("score")}
+              active={active === "score"}
+            >
+              <ScoreIcon />
             </IconButton>
           ) : null}
 

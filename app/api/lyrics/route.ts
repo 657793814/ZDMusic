@@ -2,10 +2,24 @@ import { NextRequest } from "next/server";
 import { execSync } from "child_process";
 import { readFile, writeFile, access, unlink } from "fs/promises";
 import { resolveMusicPath } from "@/app/lib/tracks";
+import { findNeteaseLyrics } from "@/app/lib/lyrics-source";
+import {
+  dedupeCandidates,
+  isDurationMismatch,
+  isLocalLrcMismatch,
+  lrcTimestampEnd,
+  parseLRC,
+  parseTrackTitle,
+  rankCandidates,
+  type LyricsCandidate,
+  type LyricsQuery,
+} from "@/app/lib/lyrics-match";
 
 export const dynamic = "force-dynamic";
 
-const FFPROBE = "/opt/homebrew/bin/ffprobe";
+export type { LyricLine } from "@/app/lib/lyrics-match";
+
+const FFPROBE = process.env.FFPROBE || "/opt/homebrew/bin/ffprobe";
 
 interface LRCLibResult {
   id: number;
@@ -19,32 +33,47 @@ interface LRCLibResult {
   syncedLyrics: string | null;
 }
 
-export interface LyricLine {
-  time: number;    // seconds
-  text: string;
-}
-
-type LyricsSource = "local" | "embedded" | "lrclib" | "custom" | "none";
+type LyricsSource = "local" | "embedded" | "netease" | "lrclib" | "custom" | "none";
 
 /**
- * Parse LRC synced lyrics into structured array
+ * 估算整体时间轴偏移（单位秒，正数=歌词需提前）。
+ * 判断依据：歌词末行时间与音频时长的差值，减去正常的结尾留白（约 3 秒）。
+ * 只在偏差明显时才给出建议，避免把正常留白误判成偏移。
  */
-function parseLRC(lrc: string): LyricLine[] {
-  const lines: LyricLine[] = [];
-  const regex = /\[(\d{2}):(\d{2})[\.:](\d{2,3})\](.*)/g;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(lrc)) !== null) {
-    const m = parseInt(match[1]!, 10);
-    const s = parseInt(match[2]!, 10);
-    const msStr = match[3]!;
-    const ms = msStr.length === 3 ? parseInt(msStr, 10) : parseInt(msStr, 10) * 10;
-    const time = m * 60 + s + ms / 1000;
-    const text = match[4]?.trim() ?? "";
-    if (text) {
-      lines.push({ time, text });
+const TAIL_ALLOWANCE = 3;
+
+function suggestOffset(lrcEnd: number, duration: number): number | undefined {
+  if (!lrcEnd || !duration) return undefined;
+  const delta = duration - lrcEnd - TAIL_ALLOWANCE;
+  if (Math.abs(delta) < 1.5) return undefined;
+  return Math.round(delta * 10) / 10;
+}
+
+const durationCache = new Map<string, number>();
+
+/** 用 ffprobe 读音频时长；失败返回 0，不阻塞歌词流程 */
+function probeDuration(trackId: string | null): number {
+  if (!trackId) return 0;
+  const cached = durationCache.get(trackId);
+  if (cached !== undefined) return cached;
+
+  const fullPath = resolveMusicPath(trackId);
+  if (!fullPath) return 0;
+
+  for (const bin of [FFPROBE, "ffprobe"]) {
+    try {
+      const cmd = `${JSON.stringify(bin)} -v quiet -print_format json -show_format ${JSON.stringify(fullPath)}`;
+      const out = execSync(cmd, { timeout: 5000, encoding: "utf-8" });
+      const value = Number(JSON.parse(out).format?.duration ?? 0);
+      if (Number.isFinite(value) && value > 0) {
+        durationCache.set(trackId, value);
+        return value;
+      }
+    } catch {
+      /* 换下一个可执行文件 */
     }
   }
-  return lines;
+  return 0;
 }
 
 /**
@@ -74,8 +103,8 @@ async function readLocalLRC(trackId: string): Promise<string | null> {
   const lrcFile = lrcPathForTrack(trackId);
   if (!lrcFile) return null;
   try {
-    await access(lrcFile);
-    const buffer = await readFile(lrcFile);
+    await access(/* turbopackIgnore: true */ lrcFile);
+    const buffer = await readFile(/* turbopackIgnore: true */ lrcFile);
     const content = decodeLyricsBuffer(buffer);
     return content || null;
   } catch {
@@ -87,7 +116,7 @@ async function saveLocalLRC(trackId: string, lrcContent: string): Promise<void> 
   const lrcFile = lrcPathForTrack(trackId);
   if (!lrcFile) return;
   try {
-    await writeFile(lrcFile, lrcContent, "utf-8");
+    await writeFile(/* turbopackIgnore: true */ lrcFile, lrcContent, "utf-8");
   } catch {
     // 不阻塞响应
   }
@@ -116,145 +145,246 @@ function buildPayload(
   meta: { title: string; artist: string; duration: number },
   source: LyricsSource,
 ) {
-  const synced = parseLRC(raw);
+  const cleaned = raw.replace(/^\s*\[zd:trusted\]\s*/i, "");
+  const synced = parseLRC(cleaned);
   return {
     title: meta.title,
     artist: meta.artist,
     synced,
-    plain: synced.length ? null : raw.trim() || null,
+    plain: synced.length ? null : cleaned.trim() || null,
     duration: meta.duration,
     source,
     hasTimestamps: synced.length > 0,
   };
 }
 
-export async function GET(req: NextRequest) {
-  const title = req.nextUrl.searchParams.get("title")?.trim();
-  const artist = req.nextUrl.searchParams.get("artist")?.trim();
-  const trackId = req.nextUrl.searchParams.get("track")?.trim(); // e.g. "20260606/filename.mp3"
+async function searchLrclib(query: LyricsQuery): Promise<LRCLibResult[]> {
+  const params = new URLSearchParams({ track_name: query.title });
+  if (query.artist) params.set("artist_name", query.artist);
 
-  if (!title) {
+  const res = await fetch(`https://lrclib.net/api/search?${params.toString()}`, {
+    headers: {
+      "User-Agent": "ZDMusic/1.0 (https://lanyuechuhai.com)",
+      Accept: "application/json",
+    },
+    cache: "no-store",
+  });
+  if (!res.ok) return [];
+
+  const data = (await res.json()) as unknown;
+  return Array.isArray(data) ? (data as LRCLibResult[]) : [];
+}
+
+/** 并行查多个查询变体，按 id 去重 */
+async function collectCandidates(queries: LyricsQuery[]): Promise<LRCLibResult[]> {
+  const settled = await Promise.allSettled(queries.map((query) => searchLrclib(query)));
+  const byId = new Map<number, LRCLibResult>();
+
+  for (const result of settled) {
+    if (result.status !== "fulfilled") continue;
+    for (const item of result.value) {
+      if (!item || typeof item.id !== "number") continue;
+      if (!byId.has(item.id)) byId.set(item.id, item);
+    }
+  }
+  return [...byId.values()];
+}
+
+function buildWarning(best: LyricsCandidate, confidence: LyricsCandidate["confidence"]): string | undefined {
+  const notes: string[] = [];
+  if (confidence === "low") notes.push("匹配置信度较低，建议换一个版本");
+  if (Math.abs(best.durationDiff) > 8) {
+    notes.push(`时长相差 ${Math.abs(best.durationDiff)} 秒，可能不是同一版本`);
+  }
+  if (best.endDiff !== null && best.endDiff < -180) {
+    notes.push("歌词结束时间明显早于音频，可能是合集或片段");
+  }
+  return notes.length ? notes.join("；") : undefined;
+}
+
+export async function GET(req: NextRequest) {
+  const params = req.nextUrl.searchParams;
+  const rawTitle = params.get("title")?.trim() ?? "";
+  const author = params.get("artist")?.trim() ?? "";
+  const trackId = params.get("track")?.trim() ?? "";
+  const listMode = params.get("list") === "1";
+  const force = params.get("force") === "1";
+  const clientDuration = Number(params.get("duration") ?? 0) || 0;
+
+  if (!rawTitle) {
     return Response.json({ error: "title is required" }, { status: 400 });
   }
 
-  // ── 1. 本地 .lrc 文件（用户自定义或之前从 LRCLib 缓存下来的）──
-  if (trackId) {
-    const local = await readLocalLRC(trackId);
-    if (local) {
-      const lines = parseLRC(local);
-      if (lines.length) {
-        return Response.json({ ...buildPayload(local, { title, artist: artist ?? "", duration: 0 }, "local"), fromLocal: true });
-      }
-      if (local.trim()) {
-        return Response.json({ ...buildPayload(local, { title, artist: artist ?? "", duration: 0 }, "local"), fromLocal: true });
-      }
+  // ffprobe 更可信；失败时退回客户端给的时长
+  const probed = probeDuration(trackId || null);
+  const duration = probed > 0 ? probed : clientDuration;
+
+  const queries = parseTrackTitle(rawTitle, author);
+
+  // ── 候选列表模式：不读本地、不写盘，只给用户挑 ──
+  if (listMode) {
+    try {
+      const results = await collectCandidates(queries);
+      const ranked = rankCandidates(results, queries, duration).filter(
+        (candidate) => candidate.syncedLyrics || candidate.plainLyrics,
+      );
+      return Response.json({
+        title: rawTitle,
+        artist: author,
+        duration,
+        queries,
+        candidates: dedupeCandidates(ranked).slice(0, 8),
+      });
+    } catch (err) {
+      return Response.json({ error: String(err), candidates: [] }, { status: 502 });
     }
   }
 
-  // ── 2. 内嵌歌词标签（ID3/USLT）──
-  if (trackId) {
+  // ── 1. 本地 .lrc（force=1 时跳过）──
+  let staleLocal: { content: string; end: number } | null = null;
+
+  if (trackId && !force) {
+    const local = await readLocalLRC(trackId);
+    if (local) {
+      const trusted = local.includes("[zd:trusted]");
+      const end = lrcTimestampEnd(local);
+      if (trusted || !isLocalLrcMismatch(end, duration)) {
+        return Response.json({
+          ...buildPayload(local, { title: rawTitle, artist: author, duration }, trusted ? "custom" : "local"),
+          fromLocal: true,
+          confidence: "high",
+        });
+      }
+      staleLocal = { content: local, end };
+    }
+
+    // ── 2. 内嵌歌词标签 ──
     try {
       const embedded = readEmbeddedLRC(trackId);
       if (embedded) {
-        return Response.json(buildPayload(embedded, { title, artist: artist ?? "", duration: 0 }, "embedded"));
+        const end = lrcTimestampEnd(embedded);
+        if (!isLocalLrcMismatch(end, duration)) {
+          return Response.json({
+            ...buildPayload(embedded, { title: rawTitle, artist: author, duration }, "embedded"),
+            confidence: "high",
+          });
+        }
+        if (!staleLocal) staleLocal = { content: embedded, end };
       }
     } catch {
       /* ignore */
     }
   }
 
-  // ── 3. 本地没有，调用 LRCLIB ──
+  // ── 2.5 网易云官方歌词 ──
+  // 中文歌在 lrclib 覆盖差、同名版本多，官方 LRC 的命中率与时间轴准确度都明显更高，
+  // 因此排在 lrclib 之前；取不到再回落到 lrclib。
+  let neteaseDebug: string | undefined;
   try {
-    const searchParams = new URLSearchParams();
-    searchParams.set("track_name", title);
-    if (artist) searchParams.set("artist_name", artist);
-
-    const searchUrl = `https://lrclib.net/api/search?${searchParams.toString()}`;
-    const searchRes = await fetch(searchUrl, {
-      headers: {
-        "User-Agent": "ZDMusic/1.0 (https://lanyuechuhai.com)",
-        "Accept": "application/json",
-      },
-    });
-
-    let rawLRC: string | null = null;
-    let resultTitle = title;
-    let resultArtist = artist ?? "";
-    let resultDuration = 0;
-    let plainLyrics: string | null = null;
-
-    if (!searchRes.ok) {
-      // 尝试只用歌名搜索降级
-      if (artist) {
-        const fbRes = await fetch(
-          `https://lrclib.net/api/search?track_name=${encodeURIComponent(title)}`,
-          { headers: { "User-Agent": "ZDMusic/1.0" } }
-        );
-        if (fbRes.ok) {
-          const fbData = (await fbRes.json()) as LRCLibResult[];
-          if (fbData.length > 0) {
-            rawLRC = fbData[0]!.syncedLyrics;
-            resultTitle = fbData[0]!.trackName;
-            resultArtist = fbData[0]!.artistName;
-            resultDuration = fbData[0]!.duration;
-            plainLyrics = fbData[0]!.plainLyrics;
-          }
-        }
-      }
-    } else {
-      const data = (await searchRes.json()) as LRCLibResult[];
-      if (data.length > 0) {
-        const exactMatch = artist
-          ? data.find(
-              (r) =>
-                r.artistName.toLowerCase() === artist.toLowerCase() &&
-                r.trackName.toLowerCase() === title.toLowerCase()
-            )
-          : null;
-        const best = exactMatch ?? data[0]!;
-        rawLRC = best.syncedLyrics;
-        resultTitle = best.trackName;
-        resultArtist = best.artistName;
-        resultDuration = best.duration;
-        plainLyrics = best.plainLyrics;
-      }
-    }
-
-    if (!rawLRC) {
+    const hits = await findNeteaseLyrics(rawTitle, author, duration);
+    neteaseDebug = `hits=${hits.length}`;
+    for (const hit of hits) {
+      const end = lrcTimestampEnd(hit.lrc);
+      if (isDurationMismatch(end, duration)) continue;
+      if (trackId) await saveLocalLRC(trackId, hit.lrc);
       return Response.json({
-        title,
-        artist: artist ?? "",
-        synced: [],
-        plain: plainLyrics,
-        duration: resultDuration,
-        notFound: true,
-        source: "none" as LyricsSource,
+        ...buildPayload(
+          hit.lrc,
+          { title: hit.title, artist: hit.artist, duration },
+          "netease",
+        ),
+        confidence: "high",
+        matchedTitle: hit.title,
+        matchedArtist: hit.artist,
+        durationDiff: hit.durationSec ? Math.round(hit.durationSec - duration) : undefined,
+        suggestedOffset: suggestOffset(end, duration),
       });
     }
-
-    // ── 4. 保存到本地，下次直接命中 ──
-    if (trackId && rawLRC) {
-      await saveLocalLRC(trackId, rawLRC);
-    }
-
-    return Response.json({
-      ...buildPayload(rawLRC, { title: resultTitle, artist: resultArtist, duration: resultDuration }, "lrclib"),
-      plain: plainLyrics,
-    });
   } catch (err) {
+    neteaseDebug = `error=${err instanceof Error ? err.message : String(err)}`;
+    // 网易云不可用时继续走 lrclib
+  }
+
+  // ── 3. 在线多候选匹配 ──
+  let ranked: LyricsCandidate[] = [];
+  try {
+    const results = await collectCandidates(queries);
+    ranked = rankCandidates(results, queries, duration).filter(
+      (candidate) => candidate.syncedLyrics || candidate.plainLyrics,
+    );
+  } catch (err) {
+    if (staleLocal) {
+      return Response.json({
+        ...buildPayload(staleLocal.content, { title: rawTitle, artist: author, duration }, "local"),
+        fromLocal: true,
+        confidence: "low",
+        warning: `在线匹配失败（${String(err)}），本地歌词与音频时长不符，可能不是同一版本`,
+      });
+    }
     return Response.json(
       {
         error: String(err),
-        title,
-        artist: artist ?? "",
+        title: rawTitle,
+        artist: author,
         synced: [],
         plain: null,
-        duration: 0,
+        duration,
         source: "none" as LyricsSource,
       },
-      { status: 502 }
+      { status: 502 },
     );
   }
+
+  const best = ranked[0];
+
+  if (!best) {
+    if (staleLocal) {
+      const over = Math.round(staleLocal.end - duration);
+      const warning =
+        over > 0
+          ? `本地歌词超出音频时长 ${over} 秒，可能不是同一版本`
+          : `本地歌词比音频短 ${Math.abs(over)} 秒，可能把单曲歌词配到了合集视频上`;
+      return Response.json({
+        ...buildPayload(staleLocal.content, { title: rawTitle, artist: author, duration }, "local"),
+        fromLocal: true,
+        confidence: "low",
+        warning,
+      });
+    }
+    return Response.json({
+      title: rawTitle,
+      artist: author,
+      synced: [],
+      plain: null,
+      duration,
+      notFound: true,
+      source: "none" as LyricsSource,
+      candidates: [],
+    });
+  }
+
+  // 只有高置信度才落盘，避免「错一次，永远错」
+  if (trackId && best.confidence === "high" && best.syncedLyrics) {
+    await saveLocalLRC(trackId, best.syncedLyrics);
+  }
+
+  const payload = buildPayload(
+    best.syncedLyrics ?? best.plainLyrics ?? "",
+    { title: best.trackName, artist: best.artistName, duration: best.duration },
+    "lrclib",
+  );
+
+  return Response.json({
+    ...payload,
+    plain: best.syncedLyrics ? null : best.plainLyrics,
+    confidence: best.confidence,
+    durationDiff: best.durationDiff,
+    warning: buildWarning(best, best.confidence),
+    matchedTitle: best.trackName,
+    matchedArtist: best.artistName,
+    candidates: best.confidence === "high" ? undefined : dedupeCandidates(ranked).slice(0, 6),
+    neteaseDebug,
+  });
 }
 
 /** 保存自定义歌词（粘贴 / 导入 lrc）。内容不需要带时间戳，纯文本也能存。 */
@@ -272,13 +402,16 @@ export async function POST(req: NextRequest) {
   const lrcFile = lrcPathForTrack(trackId);
   if (!lrcFile) return Response.json({ error: "曲目路径无效" }, { status: 400 });
   try {
-    await writeFile(lrcFile, content, "utf-8");
+    // [zd:trusted] 标记：用户手动选择/粘贴的歌词，不再做时长校验
+    const stored = content.startsWith("[zd:trusted]") ? content : `[zd:trusted]\n${content}`;
+    await writeFile(/* turbopackIgnore: true */ lrcFile, stored, "utf-8");
   } catch (err) {
     return Response.json(
       { error: `写入失败：${(err as NodeJS.ErrnoException).message}` },
       { status: 500 },
     );
   }
+  durationCache.delete(trackId);
   return Response.json({ ok: true, path: lrcFile, synced: parseLRC(content).length });
 }
 
@@ -295,12 +428,12 @@ export async function DELETE(req: NextRequest) {
   const lrcFile = lrcPathForTrack(trackId);
   if (!lrcFile) return Response.json({ error: "曲目路径无效" }, { status: 400 });
   try {
-    await access(lrcFile);
+    await access(/* turbopackIgnore: true */ lrcFile);
   } catch {
     return Response.json({ ok: true, removed: false });
   }
   try {
-    await unlink(lrcFile);
+    await unlink(/* turbopackIgnore: true */ lrcFile);
   } catch (err) {
     return Response.json(
       { error: `删除失败：${(err as NodeJS.ErrnoException).message}` },

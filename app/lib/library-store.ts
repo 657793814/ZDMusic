@@ -62,7 +62,7 @@ const EMPTY_STATE: LibraryState = {
 };
 
 export function getLibraryPath(): string {
-  return join(getConfigDir(), FILE_NAME);
+  return join(/* turbopackIgnore: true */ getConfigDir(), FILE_NAME);
 }
 
 function normalize(raw: unknown): LibraryState {
@@ -113,9 +113,9 @@ function normalize(raw: unknown): LibraryState {
 
 export function readLibraryState(): LibraryState {
   const path = getLibraryPath();
-  if (!existsSync(path)) return normalize(null);
+  if (!existsSync(/* turbopackIgnore: true */ path)) return normalize(null);
   try {
-    return normalize(JSON.parse(readFileSync(path, "utf-8")));
+    return normalize(JSON.parse(readFileSync(/* turbopackIgnore: true */ path, "utf-8")));
   } catch (error) {
     console.error("[library] Failed to read state:", error);
     return normalize(null);
@@ -125,10 +125,10 @@ export function readLibraryState(): LibraryState {
 export function writeLibraryState(state: LibraryState): boolean {
   try {
     const path = getLibraryPath();
-    mkdirSync(dirname(path), { recursive: true });
+    mkdirSync(/* turbopackIgnore: true */ dirname(/* turbopackIgnore: true */ path), { recursive: true });
     const tmp = `${path}.${process.pid}.${Date.now().toString(36)}.tmp`;
-    writeFileSync(tmp, JSON.stringify(state, null, 2), "utf-8");
-    renameSync(tmp, path);
+    writeFileSync(/* turbopackIgnore: true */ tmp, JSON.stringify(state, null, 2), "utf-8");
+    renameSync(/* turbopackIgnore: true */ tmp, /* turbopackIgnore: true */ path);
     return true;
   } catch (error) {
     console.error("[library] Failed to write state:", error);
@@ -240,10 +240,10 @@ export function adoptMovedEntry(
 /** 旧索引缺少 addedAtSource 时，一次性回填；写盘前先备份 library.json */
 function backupBeforeMigration(): void {
   const path = getLibraryPath();
-  if (!existsSync(path)) return;
+  if (!existsSync(/* turbopackIgnore: true */ path)) return;
   try {
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    copyFileSync(path, `${path}.bak-${stamp}`);
+    copyFileSync(/* turbopackIgnore: true */ path, /* turbopackIgnore: true */ `${path}.bak-${stamp}`);
   } catch (error) {
     console.error("[library] Failed to backup state before migration:", error);
   }
@@ -360,10 +360,10 @@ export type TrashOutcome = { ok: true; trashedTo: string } | { ok: false; error:
 function uniqueTrashPath(trashDir: string, filename: string): string {
   const ext = extname(filename);
   const stem = basename(filename, ext);
-  let candidate = join(trashDir, filename);
+  let candidate = join(/* turbopackIgnore: true */ trashDir, filename);
   let index = 1;
-  while (existsSync(candidate)) {
-    candidate = join(trashDir, `${stem} ${index}${ext}`);
+  while (existsSync(/* turbopackIgnore: true */ candidate)) {
+    candidate = join(/* turbopackIgnore: true */ trashDir, `${stem} ${index}${ext}`);
     index += 1;
   }
   return candidate;
@@ -394,19 +394,19 @@ function describeError(error: unknown): string {
 export async function trashFile(fullPath: string): Promise<TrashOutcome> {
   try {
     const { promises: fs } = await import("fs");
-    const stat = await fs.stat(fullPath);
+    const stat = await fs.stat(/* turbopackIgnore: true */ fullPath);
     if (!stat.isFile()) return { ok: false, error: "目标不是文件" };
 
-    const trashDir = join(homedir(), ".Trash");
-    await fs.mkdir(trashDir, { recursive: true });
+    const trashDir = join(/* turbopackIgnore: true */ homedir(), ".Trash");
+    await fs.mkdir(/* turbopackIgnore: true */ trashDir, { recursive: true });
     const target = uniqueTrashPath(trashDir, basename(fullPath));
 
     try {
-      await fs.rename(fullPath, target);
+      await fs.rename(/* turbopackIgnore: true */ fullPath, /* turbopackIgnore: true */ target);
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== "EXDEV") throw error;
-      await fs.copyFile(fullPath, target);
-      await fs.unlink(fullPath);
+      await fs.copyFile(/* turbopackIgnore: true */ fullPath, /* turbopackIgnore: true */ target);
+      await fs.unlink(/* turbopackIgnore: true */ fullPath);
     }
 
     return { ok: true, trashedTo: target };

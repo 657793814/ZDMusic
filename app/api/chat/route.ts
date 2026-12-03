@@ -224,59 +224,9 @@ async function convertBilibiliVideos(baseUrl: string, bvids: string[], titles?: 
     }
   }
 
-  // 8. 为下载的文件获取歌词并保存 .lrc
-  const lrcPromises = added.map(async (track: any) => {
-    try {
-      const keywords = (track.title || track.filename || "")
-        .replace(/\.mp3$/i, "")
-        .replace(/【[^】]*】/g, "")
-        .replace(/^\s*[-—|]+\s*/g, "")
-        .trim();
-
-      let songTitle = keywords;
-      let songArtist = "";
-      const bracketMatch = keywords.match(/《([^》]+)》/);
-      if (bracketMatch) {
-        const content = bracketMatch[1]!;
-        const dashIdx = content.search(/[-—–]/);
-        songTitle = dashIdx > 1 ? content.slice(0, dashIdx).trim() : content;
-        const beforeBracket = keywords.split(/《/)[0]?.trim() || "";
-        songArtist = beforeBracket.replace(/^【[^】]*】/g, "").replace(/[-—|\s]+$/, "").trim();
-      }
-
-      if (!songTitle) return;
-
-      const params = new URLSearchParams({ track_name: songTitle });
-      if (songArtist) params.set("artist_name", songArtist);
-
-      const searchRes = await fetch(`https://lrclib.net/api/search?${params}`, {
-        headers: { "User-Agent": "ZDMusic/1.0" },
-      });
-      if (!searchRes.ok) return;
-
-      const results: any[] = await searchRes.json();
-      if (!results.length) return;
-
-      const best = songArtist
-        ? results.find(
-            (r) =>
-              r.artistName.toLowerCase() === songArtist.toLowerCase() &&
-              r.trackName.toLowerCase() === songTitle.toLowerCase()
-          ) ?? results[0]
-        : results[0];
-
-      if (best?.syncedLyrics) {
-        const mp3Path = join(biliDir, track.filename);
-        const lrcPath = mp3Path.replace(/\.mp3$/i, ".lrc");
-        writeFileSync(lrcPath, best.syncedLyrics, "utf-8");
-        console.log(`[lyrics] Saved: ${lrcPath}`);
-      }
-    } catch {
-      // 不阻塞
-    }
-  });
-  await Promise.allSettled(lrcPromises);
-
+  // 8. 歌词交给统一的 /api/lyrics 链路：首次播放时按多候选 + 时长校验匹配。
+  // 这里不再直接写 .lrc —— 旧逻辑取 lrclib 第一条就落盘，且没有 [zd:trusted]
+  // 标记，会被 GET 当成 high 置信度本地歌词永久固化（合集视频配单曲 LRC 就是这么来的）。
   return JSON.stringify({ status: "completed", tracks: added }, null, 2);
 }
 

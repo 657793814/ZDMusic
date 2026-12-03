@@ -1,4 +1,5 @@
 mod commands;
+mod launch_cleanup;
 
 use commands::server::{stop_server_sync, start_server_sync, ServerState};
 use std::net::TcpStream;
@@ -85,6 +86,14 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+
+            // Production: 覆盖安装后清理 DMG/废纸篓残留的 LaunchServices 注册，
+            // 防止 Launchpad 出现跳到 /Volumes 的假图标。后台执行，不阻塞启动。
+            if !cfg!(debug_assertions) {
+                thread::spawn(|| {
+                    launch_cleanup::cleanup_stale_registrations_if_needed();
+                });
+            }
 
             // Production: auto-start Next.js server
             if !cfg!(debug_assertions) {

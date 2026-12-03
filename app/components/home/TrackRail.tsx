@@ -1,9 +1,10 @@
 "use client";
 
 import { usePlayback, useQueue } from "@/app/context/player";
+import { usePointerFx } from "@/app/hooks/usePointerFx";
 import { useTrackCover } from "@/app/hooks/useTrackCover";
 import type { Track } from "@/app/lib/types";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { CoverPlaceholder } from "./CoverPlaceholder";
 
 export interface RailItem {
@@ -27,20 +28,23 @@ function RailTile({
 }) {
   const { track, reason } = item;
   const cover = useTrackCover(track.id);
+  const fx = usePointerFx<HTMLButtonElement>({ spotlight: true, tilt: true });
   const sub = reason
     ? `${reason} · ${track.author || track.subDir}`
     : track.author || track.subDir;
 
   return (
     <button
+      {...fx.bind}
       type="button"
-      className="zd-home-tile"
+      className="zd-home-tile zd-fx-spot"
       data-current={current ? "true" : "false"}
       onClick={() => onPlay(index)}
       title={`${track.title} · ${sub}`}
+      style={{ "--fx-i": index } as CSSProperties}
     >
       <span
-        className="zd-home-tile-art"
+        className="zd-home-tile-art zd-fx-beam"
         data-current={current ? "true" : "false"}
         aria-hidden
       >
@@ -50,6 +54,7 @@ function RailTile({
         ) : (
           <CoverPlaceholder trackId={track.id} />
         )}
+        <span className="zd-fx-spotlight" />
         {current ? (
           <span className="zd-home-tile-bars" data-playing={playing ? "true" : "false"}>
             <i />
@@ -105,7 +110,7 @@ export function TrackRail({
       ) : items.length === 0 ? (
         <div className="zd-empty">{emptyText}</div>
       ) : (
-        <div className="zd-home-rail">
+        <div className="zd-home-rail zd-fx-stagger" style={{ "--fx-stagger-step": "55ms" } as CSSProperties}>
           {items.map((item, index) => (
             <RailTile
               key={`${item.track.id}-${index}`}

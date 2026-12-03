@@ -13,11 +13,36 @@ cd "$(dirname "$0")/.."
 unset npm_config_prefix || true
 PROJECT="卓动悦听"
 BUNDLE_DIR="src-tauri/target/release/bundle/macos"
-# 中间的 .app 放隐藏 staging，不留在 bundle/macos/：
-# macOS 会把 macos/ 里的 .app 注册进 LaunchServices，Launchpad 就多出一个
-# 点了跳到源码目录的假图标（/Applications 里才是真装的）。
+# 中间的 .app 放隐藏 staging，不留在 bundle/macos/，并且存成 .app.build（去掉 .app 后缀）：
+# macOS 会把带 .app 后缀的目录注册进 LaunchServices，启动台就多出一个点了跳到
+# 源码目录的假图标（/Applications 里才是真装的）。隐藏目录/索引标记都挡不住它。
 STAGING_DIR="src-tauri/target/release/bundle/.staging"
 DMG_DIR="src-tauri/target/release/bundle/dmg"
+LSREG=/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister
+
+unregister_intermediate_app() {
+  # 隐藏目录只避免普通浏览，LaunchServices 仍可能登记 .app；两条路径都要注销。
+  "$LSREG" -u -f "$BUNDLE_DIR/$PROJECT.app" >/dev/null 2>&1 || true
+  "$LSREG" -u -f "$STAGING_DIR/$PROJECT.app" >/dev/null 2>&1 || true
+}
+
+purge_project_registrations() {
+  # 兜底：把 LaunchServices 里所有指向本仓库的 .app 注册全部注销。
+  # 不依赖具体文件名，历史残留（bundle/macos、.staging、rw.* 挂载等）也能清掉。
+  local abs="$PWD" n=0 p
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    "$LSREG" -u -f "$p" >/dev/null 2>&1 || true
+    n=$((n + 1))
+  done < <(
+    "$LSREG" -dump 2>/dev/null \
+      | sed -n 's/^[[:space:]]*path:[[:space:]]*\(.*\.app\) (0x[0-9a-f]*)$/\1/p' \
+      | grep -F "$abs/" || true
+  )
+  if [ "$n" -gt 0 ]; then
+    echo "   🧹 已注销 $n 条本仓库的 LaunchServices 注册"
+  fi
+}
 
 # ---------- 环境初始化 ----------
 echo "🔧 初始化环境..."
@@ -63,18 +88,26 @@ echo "📦 [1/2] Tauri 构建 .app..."
 # --bundles app 跳过 Tauri 自带的 create-dmg 流程，只生成 .app
 npx tauri build --bundles app
 
-# 立刻把 Tauri 产出的 .app 移进隐藏目录，并注销旧路径，避免 Launchpad 收进去
+# 立刻把 Tauri 产出的 .app 移进隐藏目录，并注销旧路径，避免 Launchpad 收进去。
+#
+# 关键点：暂存时把名字改成 `卓动悦听.app.build`，去掉 .app 后缀。
+# 隐藏目录 / .metadata_never_index 只挡 Finder + Spotlight，挡不住 LaunchServices：
+# 实测带 .app 后缀的目录会被 lsregister 登记，随后「启动台」多出一个点了跳源码
+# 目录的假图标。改名成 .app.build 后，连 lsregister -f 强制注册都不收（不是 app 包），
+# 这是目前唯一可靠的隔离手段；DMG 里再用回 .app 名字。
 mkdir -p "$STAGING_DIR"
 : > "$STAGING_DIR/.metadata_never_index"
 chflags hidden "$STAGING_DIR" 2>/dev/null || true
 BUILT_APP="$BUNDLE_DIR/$PROJECT.app"
-APP_PATH="$STAGING_DIR/$PROJECT.app"
+APP_PATH="$STAGING_DIR/$PROJECT.app.build"
 if [ -d "$BUILT_APP" ]; then
   rm -rf "$APP_PATH"
   mv "$BUILT_APP" "$APP_PATH"
-  lsreg=/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister
-  "$lsreg" -u -f "$BUILT_APP" >/dev/null 2>&1 || true
 fi
+# 旧脚本留下的 .app 副本（会被 Launchpad 收进去）顺手清掉
+rm -rf "$STAGING_DIR/$PROJECT.app"
+unregister_intermediate_app
+purge_project_registrations
 if [ ! -d "$APP_PATH" ]; then
   echo "❌ .app 未生成，构建失败"
   exit 1
@@ -112,8 +145,8 @@ if [ "$SKIP_DMG" = false ]; then
   DMG_TEMP=$(mktemp -d)
   trap "rm -rf '$DMG_TEMP'" EXIT
 
-  # 复制 .app 到临时目录
-  cp -R "$APP_PATH" "$DMG_TEMP/"
+  # 复制 .app 到临时目录（这里必须用 .app 名字，DMG 里要能双击安装）
+  cp -R "$APP_PATH" "$DMG_TEMP/$PROJECT.app"
 
   # 创建 Applications 快捷方式
   ln -s /Applications "$DMG_TEMP/Applications"
@@ -131,7 +164,8 @@ if [ "$SKIP_DMG" = false ]; then
     -size "${DMG_MB}m" \
     "$DMG_PATH"
 
-  # 清理临时目录
+  # 清理临时目录（先注销：临时目录里的 .app 同样会被 LaunchServices 登记）
+  "$LSREG" -u -f "$DMG_TEMP/$PROJECT.app" >/dev/null 2>&1 || true
   rm -rf "$DMG_TEMP"
   trap - EXIT
 
@@ -140,7 +174,11 @@ if [ "$SKIP_DMG" = false ]; then
   du -sh "$DMG_PATH"
 fi
 
+# DMG 暂存复制也可能触发扫描，构建结束再注销一次中间产物。
+unregister_intermediate_app
+purge_project_registrations
+
 echo ""
 echo "🎉 构建完毕！"
-echo "   .app: $APP_PATH"
+echo "   .app: $APP_PATH  (本地运行/检查：复制后去掉 .build 后缀即可)"
 [ "$SKIP_DMG" = false ] && echo "   .dmg: $DMG_DIR/$PROJECT.dmg"

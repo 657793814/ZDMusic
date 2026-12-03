@@ -1,10 +1,10 @@
-export type TrackSource = "local" | "bilibili";
+export type TrackSource = "local" | "bilibili" | "remote";
 
 /** 播放/循环模式（播放内核唯一语义） */
 export type RepeatMode = "off" | "track" | "queue";
 
 /** 曲目进入队列的来源 */
-export type QueueOrigin = "library" | "playlist" | "search" | "bili" | "agent";
+export type QueueOrigin = "library" | "playlist" | "search" | "bili" | "agent" | "remote";
 
 export interface Track {
   /** 数据契约：`${subDir}/${filename}`，不得改成 hash */

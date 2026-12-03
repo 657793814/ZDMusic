@@ -70,3 +70,6 @@ next-env.d.ts
 # 启动脚本（本地生成）
 start.sh
 stop.sh
+/.claude/
+/.workbuddy/
+/.screenshots/

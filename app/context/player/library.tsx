@@ -1,6 +1,8 @@
 "use client";
 
 import type { Track } from "@/app/lib/types";
+import type { RemoteSong } from "@/app/lib/sources/types";
+import { remoteSongToTrack } from "@/app/lib/sources/track";
 import {
   createContext,
   useCallback,
@@ -20,6 +22,8 @@ type LibraryCtx = {
   /** 重新扫描本地目录 */
   scan: () => Promise<void>;
   getTrack: (trackId: string) => Track | null;
+  /** 把外部源曲目登记为可播放的临时 Track，返回登记后的 Track */
+  registerRemoteTrack: (song: RemoteSong) => Track;
 };
 
 const LibraryContext = createContext<LibraryCtx | null>(null);
@@ -29,6 +33,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const scanningRef = useRef(false);
+  /** 外部源临时曲目：只在本次会话有效，不写盘、不参与曲库扫描 */
+  const [remoteTracks, setRemoteTracks] = useState<Map<string, Track>>(() => new Map());
 
   const trackMap = useMemo(() => {
     const map = new Map<string, Track>();
@@ -37,9 +43,19 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   }, [tracks]);
 
   const getTrack = useCallback(
-    (trackId: string) => trackMap.get(trackId) ?? null,
-    [trackMap]
+    (trackId: string) => trackMap.get(trackId) ?? remoteTracks.get(trackId) ?? null,
+    [trackMap, remoteTracks]
   );
+
+  const registerRemoteTrack = useCallback((song: RemoteSong) => {
+    const track = remoteSongToTrack(song);
+    setRemoteTracks((previous) => {
+      const next = new Map(previous);
+      next.set(track.id, track);
+      return next;
+    });
+    return track;
+  }, []);
 
   const scan = useCallback(async () => {
     if (scanningRef.current) return;
@@ -66,8 +82,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   }, [scan]);
 
   const value = useMemo<LibraryCtx>(
-    () => ({ tracks, loading, error, scan, getTrack }),
-    [tracks, loading, error, scan, getTrack]
+    () => ({ tracks, loading, error, scan, getTrack, registerRemoteTrack }),
+    [tracks, loading, error, scan, getTrack, registerRemoteTrack]
   );
 
   return <LibraryContext.Provider value={value}>{children}</LibraryContext.Provider>;

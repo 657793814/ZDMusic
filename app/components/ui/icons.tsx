@@ -78,6 +78,20 @@ export function LyricIcon(props: IconProps) {
   );
 }
 
+export function ScoreIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        <path d="M6 4.5h8.5L18 8v11.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-14a1 1 0 0 1 1-1Z" />
+        <path d="M14.5 4.5V8H18" />
+        <path d="M11 16.4v-5" />
+        <circle cx="9.4" cy="16.6" r="1.4" />
+        <path d="M11 11.4l2.6-.8" />
+      </g>
+    </svg>
+  );
+}
+
 export function DownloadIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

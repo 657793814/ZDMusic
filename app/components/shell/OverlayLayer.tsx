@@ -6,6 +6,7 @@ import { LibraryOverlay } from "@/app/components/overlays/LibraryOverlay";
 import { LyricsOverlay } from "@/app/components/overlays/LyricsOverlay";
 import { QueueDrawer } from "@/app/components/overlays/QueueDrawer";
 import { RecognizerOverlay } from "@/app/components/overlays/RecognizerOverlay";
+import { ScoreOverlay } from "@/app/components/overlays/ScoreOverlay";
 import { SearchOverlay } from "@/app/components/overlays/SearchOverlay";
 import { SettingsDrawer } from "@/app/components/overlays/SettingsDrawer";
 import { useEffect } from "react";
@@ -53,6 +54,7 @@ export function OverlayLayer() {
       {active === "settings" ? <SettingsDrawer /> : null}
       {active === "library" ? <LibraryOverlay /> : null}
       {active === "lyrics" ? <LyricsOverlay /> : null}
+      {active === "score" ? <ScoreOverlay /> : null}
       {active === "recognizer" ? <RecognizerOverlay /> : null}
     </div>
   );

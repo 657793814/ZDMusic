@@ -166,10 +166,14 @@ export function AppShell() {
     }
   }, [view, reveal, clearHideTimer]);
 
-  // 本会话真正开始播放后才进舞台；快照恢复但暂停时留在 Home
+  // 本会话真正开始播放后才进舞台；快照恢复但暂停时留在 Home。
+  // 外部音乐源试听（origin=remote）不自动进舞台——用户在搜索列表里挑歌，
+  // 跳走会打断「听完再决定下载」的流程。
   useEffect(() => {
-    if (playback.playing && queue.currentTrack) setEnteredStage(true);
-  }, [playback.playing, queue.currentTrack]);
+    if (!playback.playing || !queue.currentTrack) return;
+    if (queue.currentItem?.origin === "remote") return;
+    setEnteredStage(true);
+  }, [playback.playing, queue.currentTrack, queue.currentItem?.origin]);
 
   useEffect(() => {
     if (!queue.currentTrack) setEnteredStage(false);

@@ -13,7 +13,7 @@ export function readEffectiveConfig(): {
   music_dir: string | null;
   env_vars: Record<string, string>;
 } {
-  const userFile = join(homedir(), ".zdmusic", "config.json");
+  const userFile = join(/* turbopackIgnore: true */ homedir(), ".zdmusic", "config.json");
   const appFile = process.env.ZD_CONFIG_FILE || "";
 
   const envVars: Record<string, string> = {};
@@ -21,8 +21,8 @@ export function readEffectiveConfig(): {
 
   // 1. 用户保存的配置（本地路径）—— 优先级最高
   try {
-    if (existsSync(userFile)) {
-      const parsed = JSON.parse(readFileSync(userFile, "utf-8")) as {
+    if (existsSync(/* turbopackIgnore: true */ userFile)) {
+      const parsed = JSON.parse(readFileSync(/* turbopackIgnore: true */ userFile, "utf-8")) as {
         music_dir?: string;
         env_vars?: Record<string, string>;
       };
@@ -36,8 +36,8 @@ export function readEffectiveConfig(): {
   // 2. 打包/安装时写入的配置 —— 仅补全用户未设置的键（fallback）
   if (appFile && appFile !== userFile) {
     try {
-      if (existsSync(appFile)) {
-        const parsed = JSON.parse(readFileSync(appFile, "utf-8")) as {
+      if (existsSync(/* turbopackIgnore: true */ appFile)) {
+        const parsed = JSON.parse(readFileSync(/* turbopackIgnore: true */ appFile, "utf-8")) as {
           music_dir?: string;
           env_vars?: Record<string, string>;
         };

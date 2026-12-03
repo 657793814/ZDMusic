@@ -1,4 +1,3 @@
-use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -306,53 +305,6 @@ fn spawn_watchdog(app_handle: AppHandle, port: u16) {
             }
         }
     });
-}
-
-/// Start the Next.js production server from the bundled standalone directory.
-#[tauri::command]
-pub async fn start_server(app_handle: AppHandle, port: Option<u16>) -> Result<(), String> {
-    let port = port.unwrap_or(3978);
-    let state = app_handle.state::<ServerState>();
-    let mut server = state.inner.lock().map_err(|e| e.to_string())?;
-
-    server.kill();
-
-    // Kill any stale/orphan process still holding the port.
-    clear_port_if_occupied(port);
-
-    let resource_dir = app_handle
-        .path()
-        .resource_dir()
-        .map_err(|e| format!("Cannot get resource dir: {}", e))?;
-
-    let mut cmd = build_server_command(&resource_dir, port)?;
-    let child = spawn_server(&mut cmd)?;
-
-    log::info!("Server started (PID: {})", child.id());
-    server.child = Some(child);
-    drop(server);
-    spawn_watchdog(app_handle.clone(), port);
-    Ok(())
-}
-
-/// Stop the Next.js server if it's running.
-#[tauri::command]
-pub async fn stop_server(app_handle: AppHandle) -> Result<(), String> {
-    let state = app_handle.state::<ServerState>();
-    let mut server = state.inner.lock().map_err(|e| e.to_string())?;
-    server.kill();
-    log::info!("Server stopped");
-    Ok(())
-}
-
-/// Check if the Next.js server is alive by attempting a TCP connection.
-#[tauri::command]
-pub async fn is_server_alive(port: Option<u16>) -> Result<bool, String> {
-    let port = port.unwrap_or(3978);
-    match TcpStream::connect(format!("127.0.0.1:{}", port)) {
-        Ok(_) => Ok(true),
-        Err(_) => Ok(false),
-    }
 }
 
 /// Internal: start server synchronously (used during app setup).
